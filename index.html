@@ -331,6 +331,34 @@
 
   </div>
 
+  <!-- Private space setup -->
+  <div class="screen writing private-space hidden" id="privateSetup">
+    <h2>A little space of your own.</h2>
+    <p>Some words are meant just for you.</p>
+    <p class="preview-note">Test mode: your private space will not actually be created yet. Please use a fictional passphrase.</p>
+    <p>Create a personal passphrase to protect the messages you leave for yourself.</p>
+    <form id="privateSetupForm" autocomplete="off">
+      <label for="privatePassphrase">Your personal passphrase</label>
+      <input id="privatePassphrase" type="password" placeholder="Create your passphrase..." autocomplete="off" spellcheck="false" autocapitalize="none" required>
+      <p class="passphrase-hint">Use at least 16 characters. Consider several randomly chosen words that are unique to this space.</p>
+      <label for="privatePassphraseConfirm">Confirm your passphrase</label>
+      <input id="privatePassphraseConfirm" type="password" placeholder="Confirm your passphrase..." autocomplete="off" spellcheck="false" autocapitalize="none" required>
+      <label class="passphrase-toggle"><input type="checkbox" id="showPrivatePassphrase"> Show passphrase</label>
+      <p id="privateSetupStatus" role="status" aria-live="polite"></p>
+      <p class="passphrase-warning">Keep your passphrase somewhere safe. Without it, your saved messages cannot be recovered.</p>
+      <button type="submit" id="createPrivateSpaceButton" disabled>CREATE MY SPACE</button>
+      <button type="button" id="privateSetupBack">BACK</button>
+    </form>
+  </div>
+
+  <!-- Private space creation confirmation -->
+  <div class="screen writing private-space hidden" id="privateSetupSuccess">
+    <h2>A space to return to.</h2>
+    <p>Your words will be here whenever you need them.</p>
+    <p class="preview-note">Simulated confirmation — no encryption settings have been saved.</p>
+    <button type="button" id="privateSetupContinue">CONTINUE</button>
+  </div>
+
   <!-- Writing selection and temporary path previews -->
   <div class="screen writing hidden" id="writing">
     <h2>One difference can change anything.</h2>
