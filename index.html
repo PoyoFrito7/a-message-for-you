@@ -264,6 +264,27 @@
     .writing .draft-counter { width: min(100%, 600px); text-align: right; margin: 0; font-size: .85rem; }
     .writing .preview-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: clamp(1.2rem, 3vw, 1.8rem); color: white; width: min(100%, 600px); }
     .writing button:disabled { cursor: not-allowed; }
+
+    /* Private space setup and confirmation */
+    .private-space { justify-content: safe center; padding: 64px 24px 32px; }
+    .private-space h2 { margin: 0 0 8px; }
+    .private-space > p { margin: 8px 0; }
+    #privateSetupForm { width: min(100%, 440px); display: grid; gap: 10px; text-align: left; margin-top: 16px; flex-shrink: 0; }
+    #privateSetupForm label { color: #b8c9d8; font-size: .9rem; }
+    #privateSetupForm input:not([type="checkbox"]) { width: 100%; padding: 14px; background: #080c12; border: 1px solid #526777; color: white; font: inherit; }
+    #privateSetupForm input::placeholder { color: #8d9fac; }
+    #privateSetupForm input:focus-visible { outline: 2px solid #a9c7df; outline-offset: 2px; }
+    #privateSetupForm .passphrase-toggle { display: flex; align-items: center; gap: 8px; }
+    #showPrivatePassphrase { accent-color: #a9c7df; width: 18px; height: 18px; }
+    #privateSetupForm .passphrase-hint, #privateSetupForm .passphrase-warning, .private-space .preview-note { font-size: .8rem; color: #a3b5c4; line-height: 1.6; margin: 0; }
+    #privateSetupForm .passphrase-warning { text-align: center; }
+    #privateSetupStatus { font-size: .85rem; min-height: 1.5em; margin: 0; }
+    #privateSetupForm button { margin-top: 6px; width: 100%; }
+    #privateSetupForm button:disabled { opacity: .5; cursor: not-allowed; }
+    @media (max-width: 600px) {
+      .private-space { padding: 64px 20px 24px; }
+      #privateSetupForm { gap: 8px; }
+    }
   </style>
 </head>
 
