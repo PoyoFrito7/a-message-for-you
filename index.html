@@ -288,7 +288,7 @@
     <h2 id="noticeTitle"></h2>
     <p id="noticeText" role="status"></p>
     <div class="button-group">
-      <button onclick="requestBegin()">TRY AGAIN</button>
+      <button id="noticeTryAgain" onclick="requestBegin()">TRY AGAIN</button>
       <button id="noticeBack">BACK</button>
     </div>
   </div>
@@ -410,6 +410,15 @@
     let currentMessage = 0;
     let currentPosition = 0;
     let playing = false;
+    let playbackToken = 0;
+    function cancelPlayback() {
+      playbackToken++;
+      playing = false;
+      messages = [];
+      const area = document.getElementById("messageArea");
+      area.replaceChildren();
+      area.classList.remove("active");
+    }
 
     /* Show or hide screens */
 
@@ -447,13 +456,13 @@
 
       area.classList.add("active");
 
-      showNextMessage();
+      showNextMessage(++playbackToken);
     }
 
     /* Display the next message */
 
-    function showNextMessage() {
-      if (!window.recipientVerified) return;
+    function showNextMessage(token) {
+      if (token !== playbackToken || !playing || !window.recipientVerified) return;
 
       const area =
         document.getElementById("messageArea");
@@ -506,7 +515,7 @@
       if (currentMessage < messages.length) {
 
         setTimeout(
-          showNextMessage,
+          () => showNextMessage(token),
           messageInterval
         );
 
@@ -516,15 +525,10 @@
 
         setTimeout(() => {
 
-          if (!window.recipientVerified) return;
+          if (token !== playbackToken || !playing || !window.recipientVerified) return;
           area.classList.remove("active");
-
           area.replaceChildren();
-
-          playing = false;
-
-          document.getElementById("ending")
-            .classList.remove("hidden");
+          window.finishPlayback(token);
 
         }, messageDuration + endingPause);
       }
@@ -560,10 +564,51 @@
   const status = text => { el("recipientStatus").textContent = text; };
   let busy = false;
   let generation = 0;
+  let playbackUser = null;
+  let alreadyCompleted = false;
+  let pendingCompletion = false;
+  function shuffle(items) {
+    const result = [...items];
+    for (let i = result.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  }
+  window.finishPlayback = async token => {
+    if (token !== playbackToken || !window.recipientVerified || !playbackUser || busy) return;
+    const version = generation;
+    const user = playbackUser;
+    setBusy(true);
+    pendingCompletion = true;
+    showNotice("Saving your progress", "Just a moment, please.");
+    try {
+      if (!alreadyCompleted) {
+        const { data, error: authError } = await supabase.auth.getUser();
+        if (version !== generation || token !== playbackToken) return;
+        if (authError || data?.user?.id !== user) throw new Error("Access verification failed");
+        const { error } = await supabase.from("recipient_progress").insert({ recipient_id: user });
+        if (version !== generation || token !== playbackToken) return;
+        if (error && error.code !== "23505") throw error;
+        alreadyCompleted = true;
+      }
+      pendingCompletion = false;
+      playing = false;
+      hideScreens();
+      el("ending").classList.remove("hidden");
+    } catch {
+      if (version !== generation || token !== playbackToken) return;
+      showNotice("Unable to save progress", "Please check your connection and try again. You do not need to replay the messages.");
+    } finally {
+      if (version === generation && token === playbackToken) setBusy(false);
+    }
+  };
   window.recipientVerified = false;
   function loginScreen() { hideScreens(); el("recipientLogin").classList.remove("hidden"); }
   function setBusy(value) {
     busy = value;
+    el("noticeBack").disabled = value;
+    el("noticeTryAgain").disabled = value;
     for (const id of ["recipientEmail", "recipientPassword", "recipientSubmit", "recipientBack"]) el(id).disabled = value;
   }
   async function verifyAndBegin() {
@@ -583,13 +628,14 @@
     el("recipientSignOut").hidden = false;
     status("Loading your messages...");
     const loaded = [];
+    const seen = new Set();
     const pageSize = 100;
     let offset = 0;
     try {
       while (true) {
         const { data: rows, error: readError } = await supabase
           .from("personal_messages")
-          .select("message,sender_name")
+          .select("id,message,sender_name")
           .eq("approved", true)
           .eq("archived", false)
           .order("created_at", { ascending: true })
@@ -597,7 +643,11 @@
           .range(offset, offset + pageSize - 1);
         if (version !== generation) return;
         if (readError || !Array.isArray(rows)) throw new Error("Message retrieval failed");
-        loaded.push(...rows.map(row => ({ text: row.message, sender: row.sender_name })));
+        for (const row of rows) {
+          if (seen.has(row.id)) continue;
+          seen.add(row.id);
+          loaded.push({ text: row.message, sender: row.sender_name });
+        }
         if (rows.length < pageSize) break;
         offset += pageSize;
       }
@@ -608,7 +658,20 @@
       return;
     }
     if (version !== generation) return;
-    messages = loaded;
+    const { data: progress, error: progressError } = await supabase
+      .from("recipient_progress")
+      .select("first_completed_at")
+      .eq("recipient_id", data.user.id)
+      .maybeSingle();
+    if (version !== generation) return;
+    if (progressError) {
+      messages = [];
+      showNotice("Unable to load progress", "Please check your connection and try again.");
+      return;
+    }
+    playbackUser = data.user.id;
+    alreadyCompleted = progress !== null;
+    messages = alreadyCompleted ? shuffle(loaded) : loaded;
     status("");
     if (!messages.length) {
       showNotice("A little quiet for now", "There are no approved messages available yet. Please come back another time.");
@@ -623,10 +686,15 @@
     el("messageNotice").classList.remove("hidden");
   }
   el("noticeBack").addEventListener("click", () => {
+    if (busy) return;
+    pendingCompletion = false;
+    cancelPlayback();
     hideScreens(); el("intro").classList.remove("hidden");
   });
   window.requestBegin = async () => {
-    if (busy || playing) return;
+    if (busy) return;
+    if (pendingCompletion) { await window.finishPlayback(playbackToken); return; }
+    if (playing) return;
     messages = [];
     window.recipientVerified = false;
     loginScreen(); setBusy(true); status("Checking access...");
@@ -649,7 +717,9 @@
     el("recipientSignOut").disabled = true;
     window.recipientVerified = false;
     generation++;
-    messages = [];
+    pendingCompletion = false;
+    playbackUser = null;
+    cancelPlayback();
     // Clear the preview immediately, then reload to cancel all animation timers.
     el("messageArea").replaceChildren(); hideScreens();
     try { const { error } = await supabase.auth.signOut({ scope: "local" }); if (error) throw error; location.reload(); }
@@ -658,7 +728,9 @@
   supabase.auth.onAuthStateChange((event) => {
     if (event === "SIGNED_OUT") {
       generation++;
-      messages = [];
+      pendingCompletion = false;
+      playbackUser = null;
+      cancelPlayback();
       if (window.recipientVerified) { window.recipientVerified = false; location.reload(); }
     }
   });
