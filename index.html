@@ -260,6 +260,10 @@
     .writing-choice strong { display: block; font-size: 1.2rem; font-weight: normal; }
     .writing-choice span { display: block; color: #b8c9d8; font-size: .9rem; line-height: 1.6; margin-top: 8px; }
     .writing button:focus-visible { outline: 2px solid #a9c7df; outline-offset: 4px; }
+      .writing textarea { width: min(100%, 600px); margin-bottom: 4px; flex-shrink: 0; }
+    .writing .draft-counter { width: min(100%, 600px); text-align: right; margin: 0; font-size: .85rem; }
+    .writing .preview-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: clamp(1.2rem, 3vw, 1.8rem); color: white; width: min(100%, 600px); }
+    .writing button:disabled { cursor: not-allowed; }
   </style>
 </head>
 
@@ -347,9 +351,26 @@
   <div class="screen writing hidden" id="writingPath">
     <h2 id="writingPathTitle"></h2>
     <p id="writingPathPrompt"></p>
-    <p class="preview-note" id="writingPathNote"></p>
-    <p>Writing and saving will be available in a future update.</p>
+    <textarea id="writingDraft" aria-label="Your message" aria-describedby="writingPathNote" rows="4"></textarea>
+    <p class="draft-counter" id="writingPathNote"></p>
+    <button type="button" id="previewDraftButton" onclick="previewDraft()" disabled>PREVIEW MESSAGE</button>
     <button type="button" onclick="openWriting()">BACK</button>
+  </div>
+
+  <div class="screen writing hidden" id="writingPreview">
+    <h2>A little piece of you.</h2>
+    <p class="preview-message" id="previewMessage"></p>
+    <p id="previewDestination"></p>
+    <p id="previewPrivacy"></p>
+    <p class="preview-note">Test mode: nothing will be saved or published.</p>
+    <button type="button" onclick="confirmDraft()">CONFIRM &amp; SAVE (TEST)</button>
+    <button type="button" onclick="openWritingPath(activeDraftKind)">EDIT MESSAGE</button>
+  </div>
+  <div class="screen writing hidden" id="writingConfirmation">
+    <h2 id="confirmationTitle"></h2>
+    <p id="confirmationText"></p>
+    <p class="preview-note">Simulated confirmation — nothing has actually been saved.</p>
+    <button type="button" onclick="openWriting()">RETURN</button>
   </div>
 
   <script>
@@ -429,7 +450,7 @@
     /* Show or hide screens */
 
     function hideScreens() {
-      document.getElementById("writingPath").classList.add("hidden");
+      for (const id of ["writingPath", "writingPreview", "writingConfirmation"]) document.getElementById(id).classList.add("hidden");
       document.getElementById("messageNotice").classList.add("hidden");
       document.getElementById("recipientLogin").classList.add("hidden");
 
@@ -552,14 +573,59 @@
         .classList.remove("hidden");
     }
 
+    const drafts = { private: "", world: "" };
+    let activeDraftKind = "private";
+    const draftField = document.getElementById("writingDraft");
+    const draftLimit = () => activeDraftKind === "private" ? 100 : 70;
+    function updateDraft() {
+      if (!window.recipientVerified) return;
+      const value = Array.from(draftField.value).slice(0, draftLimit()).join("");
+      if (draftField.value !== value) draftField.value = value;
+      drafts[activeDraftKind] = value;
+      document.getElementById("writingPathNote").textContent = `${Array.from(value).length} / ${draftLimit()}`;
+      document.getElementById("previewDraftButton").disabled = !value.trim();
+    }
+    draftField.addEventListener("input", event => { if (!event.isComposing) updateDraft(); });
+    draftField.addEventListener("compositionend", updateDraft);
     function openWritingPath(kind) {
       if (!window.recipientVerified || !["private", "world"].includes(kind)) return;
+      activeDraftKind = kind;
       const personal = kind === "private";
       document.getElementById("writingPathTitle").textContent = personal ? "A message to yourself" : "A message to the world";
       document.getElementById("writingPathPrompt").textContent = personal ? "What's something you would tell your old, current, future self?" : "Someone, somewhere might just need to hear that. Share it here.";
-      document.getElementById("writingPathNote").textContent = personal ? "100 characters · Personal message" : "70 characters · Community message";
+      draftField.placeholder = personal ? "Dear myself..." : "To someone, somewhere...";
+      draftField.value = drafts[kind];
+      updateDraft();
       hideScreens();
       document.getElementById("writingPath").classList.remove("hidden");
+    }
+    function previewDraft() {
+      if (!window.recipientVerified || document.getElementById("writingPath").classList.contains("hidden")) return;
+      updateDraft();
+      if (!drafts[activeDraftKind].trim()) return;
+      const personal = activeDraftKind === "private";
+      document.getElementById("previewMessage").textContent = drafts[activeDraftKind];
+      document.getElementById("previewDestination").textContent = personal ? "— To yourself" : "— To the world";
+      document.getElementById("previewPrivacy").textContent = personal ? "When saving is enabled, this message is intended for your personal account. The database owner can also access stored records." : "When saving is enabled, this message is intended to be shared publicly with the community after approval.";
+      hideScreens();
+      document.getElementById("writingPreview").classList.remove("hidden");
+    }
+    function confirmDraft() {
+      if (!window.recipientVerified || document.getElementById("writingPreview").classList.contains("hidden") || !drafts[activeDraftKind].trim()) return;
+      const personal = activeDraftKind === "private";
+      document.getElementById("confirmationTitle").textContent = personal ? "Something to come back to." : "A little kindness left behind.";
+      document.getElementById("confirmationText").textContent = personal ? "May these words find you whenever you need them." : "May your words find someone who needs them.";
+      drafts[activeDraftKind] = "";
+      draftField.value = "";
+      document.getElementById("previewMessage").textContent = "";
+      hideScreens();
+      document.getElementById("writingConfirmation").classList.remove("hidden");
+    }
+    function clearWritingDrafts() {
+      drafts.private = drafts.world = "";
+      draftField.value = "";
+      document.getElementById("previewMessage").textContent = "";
+      document.getElementById("previewDraftButton").disabled = true;
     }
 
     /* Return to the closing screen */
@@ -738,6 +804,7 @@
     pendingCompletion = false;
     playbackUser = null;
     cancelPlayback();
+    clearWritingDrafts();
     // Clear the preview immediately, then reload to cancel all animation timers.
     el("messageArea").replaceChildren(); hideScreens();
     try { const { error } = await supabase.auth.signOut({ scope: "local" }); if (error) throw error; location.reload(); }
@@ -745,6 +812,7 @@
   });
   supabase.auth.onAuthStateChange((event) => {
     if (event === "SIGNED_OUT") {
+      clearWritingDrafts();
       generation++;
       pendingCompletion = false;
       playbackUser = null;
