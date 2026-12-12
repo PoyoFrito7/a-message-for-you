@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -244,6 +243,13 @@
         justify-content: safe center;
       }
     }
+  
+    .login form { width: min(100%, 380px); display: grid; gap: 12px; text-align: left; }
+    .login input { width: 100%; padding: 12px; background: #080c12; color: white; border: 1px solid #526777; font: inherit; }
+    .login button { margin-top: 10px; }
+    .login p { color: #b8c9d8; }
+    button:disabled { opacity: .5; cursor: wait; }
+    #recipientSignOut { position: fixed; right: 16px; top: 12px; margin: 0; z-index: 5; font-size: .75rem; padding: 8px 12px; }
   </style>
 </head>
 
@@ -256,10 +262,25 @@
 
     <p>Somewhere, someone is cheering for you.</p>
 
-    <button onclick="beginMessages()">
+    <button onclick="requestBegin()">
       BEGIN
     </button>
   </div>
+
+  <div class="screen login hidden" id="recipientLogin">
+    <h2>Welcome</h2>
+    <p>Please sign in to continue.</p>
+    <form id="recipientForm">
+      <label for="recipientEmail">Email</label>
+      <input id="recipientEmail" type="email" autocomplete="username" required>
+      <label for="recipientPassword">Password</label>
+      <input id="recipientPassword" type="password" autocomplete="current-password" required>
+      <button id="recipientSubmit" type="submit">SIGN IN</button>
+      <button id="recipientBack" type="button">BACK</button>
+    </form>
+    <p id="recipientStatus" role="status" aria-live="polite"></p>
+  </div>
+  <button id="recipientSignOut" hidden>SIGN OUT</button>
 
   <!-- Floating messages -->
 
@@ -275,7 +296,7 @@
 
     <div class="button-group">
 
-      <button onclick="beginMessages()">
+      <button onclick="requestBegin()">
         REPLAY
       </button>
 
@@ -315,6 +336,7 @@
   </div>
 
   <script>
+    window.requestBegin = () => { hideScreens(); document.getElementById("recipientLogin").classList.remove("hidden"); document.getElementById("recipientStatus").textContent = "Connection is loading or unavailable. Please refresh and try again."; };
 
     /* Create individual stars */
 
@@ -407,6 +429,7 @@
     /* Show or hide screens */
 
     function hideScreens() {
+      document.getElementById("recipientLogin").classList.add("hidden");
 
       document.getElementById("intro")
         .classList.add("hidden");
@@ -422,7 +445,7 @@
 
     function beginMessages() {
 
-      if (playing) return;
+      if (playing || !window.recipientVerified) return;
 
       playing = true;
 
@@ -444,6 +467,7 @@
     /* Display the next message */
 
     function showNextMessage() {
+      if (!window.recipientVerified) return;
 
       const area =
         document.getElementById("messageArea");
@@ -506,6 +530,7 @@
 
         setTimeout(() => {
 
+          if (!window.recipientVerified) return;
           area.classList.remove("active");
 
           area.replaceChildren();
@@ -522,6 +547,7 @@
     /* Continue to the writing screen */
 
     function openWriting() {
+      if (!window.recipientVerified) return;
 
       hideScreens();
 
@@ -532,6 +558,7 @@
     /* Return to the closing screen */
 
     function backToEnding() {
+      if (!window.recipientVerified) return;
 
       hideScreens();
 
@@ -541,5 +568,69 @@
 
   </script>
 
+<script type="module">
+  import { supabase } from "./supabase.js";
+  const el = id => document.getElementById(id);
+  const status = text => { el("recipientStatus").textContent = text; };
+  let busy = false;
+  let generation = 0;
+  window.recipientVerified = false;
+  function loginScreen() { hideScreens(); el("recipientLogin").classList.remove("hidden"); }
+  function setBusy(value) {
+    busy = value;
+    for (const id of ["recipientEmail", "recipientPassword", "recipientSubmit", "recipientBack"]) el(id).disabled = value;
+  }
+  async function verifyAndBegin() {
+    const version = generation;
+    const { data, error } = await supabase.auth.getUser();
+    if (version !== generation) return;
+    if (error || !data?.user) { status("Please sign in to continue."); return; }
+    const { data: allowed, error: roleError } = await supabase.rpc("has_role", { required_role: "recipient" });
+    if (version !== generation) return;
+    if (roleError) { status("Unable to verify access. Please try again."); return; }
+    if (allowed !== true) {
+      const { error: logoutError } = await supabase.auth.signOut({ scope: "local" });
+      status(logoutError ? "Access denied. Please close this browser session." : "This account does not have recipient access.");
+      return;
+    }
+    window.recipientVerified = true;
+    el("recipientSignOut").hidden = false;
+    status("");
+    beginMessages();
+  }
+  window.requestBegin = async () => {
+    if (busy || playing) return;
+    loginScreen(); setBusy(true); status("Checking access...");
+    try { await verifyAndBegin(); } catch { status("Unable to connect. Please try again."); }
+    finally { setBusy(false); }
+  };
+  el("recipientForm").addEventListener("submit", async event => {
+    event.preventDefault(); if (busy) return;
+    setBusy(true); status("Signing in...");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email: el("recipientEmail").value.trim(), password: el("recipientPassword").value });
+      el("recipientPassword").value = "";
+      if (error) { status("Unable to sign in. Check your credentials and try again."); return; }
+      await verifyAndBegin();
+    } catch { status("Unable to connect. Please try again."); }
+    finally { setBusy(false); }
+  });
+  el("recipientBack").addEventListener("click", () => { hideScreens(); el("intro").classList.remove("hidden"); el("recipientPassword").value = ""; status(""); });
+  el("recipientSignOut").addEventListener("click", async () => {
+    el("recipientSignOut").disabled = true;
+    window.recipientVerified = false;
+    generation++;
+    // Clear the preview immediately, then reload to cancel all animation timers.
+    el("messageArea").replaceChildren(); hideScreens();
+    try { const { error } = await supabase.auth.signOut({ scope: "local" }); if (error) throw error; location.reload(); }
+    catch { loginScreen(); status("Sign out failed. Please retry or close this browser session."); el("recipientSignOut").disabled = false; }
+  });
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_OUT") {
+      generation++;
+      if (window.recipientVerified) { window.recipientVerified = false; location.reload(); }
+    }
+  });
+</script>
 </body>
 </html>
