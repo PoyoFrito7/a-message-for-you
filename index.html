@@ -249,6 +249,8 @@
     .login button { margin-top: 10px; }
     .login p { color: #b8c9d8; }
     button:disabled { opacity: .5; cursor: wait; }
+    .messageNotice p { color: #b8c9d8; max-width: 550px; line-height: 1.8; }
+    .floating-message { overflow-wrap: anywhere; }
     #recipientSignOut { position: fixed; right: 16px; top: 12px; margin: 0; z-index: 5; font-size: .75rem; padding: 8px 12px; }
   </style>
 </head>
@@ -281,6 +283,15 @@
     <p id="recipientStatus" role="status" aria-live="polite"></p>
   </div>
   <button id="recipientSignOut" hidden>SIGN OUT</button>
+
+  <div class="screen messageNotice hidden" id="messageNotice">
+    <h2 id="noticeTitle"></h2>
+    <p id="noticeText" role="status"></p>
+    <div class="button-group">
+      <button onclick="requestBegin()">TRY AGAIN</button>
+      <button id="noticeBack">BACK</button>
+    </div>
+  </div>
 
   <!-- Floating messages -->
 
@@ -365,34 +376,8 @@
       document.body.appendChild(star);
     }
 
-    /* Temporary example messages */
-
-    const messages = [
-      {
-        text: "You are not alone. Keep moving forward.",
-        sender: "A friend"
-      },
-      {
-        text: "Even on difficult days, there are people rooting for you.",
-        sender: "Someone who cares"
-      },
-      {
-        text: "Your existence makes a difference.",
-        sender: "A friend"
-      },
-      {
-        text: "Take your time. You don't have to figure everything out today.",
-        sender: "Someone cheering for you"
-      },
-      {
-        text: "The world is better with you in it.",
-        sender: "A friend"
-      },
-      {
-        text: "Keep going. There are still wonderful things ahead.",
-        sender: "Someone who believes in you"
-      }
-    ];
+    /* Approved messages, loaded for each playback */
+    let messages = [];
 
     /* Desktop message positions */
 
@@ -429,6 +414,7 @@
     /* Show or hide screens */
 
     function hideScreens() {
+      document.getElementById("messageNotice").classList.add("hidden");
       document.getElementById("recipientLogin").classList.add("hidden");
 
       document.getElementById("intro")
@@ -445,7 +431,7 @@
 
     function beginMessages() {
 
-      if (playing || !window.recipientVerified) return;
+      if (playing || !window.recipientVerified || !messages.length) return;
 
       playing = true;
 
@@ -595,11 +581,54 @@
     }
     window.recipientVerified = true;
     el("recipientSignOut").hidden = false;
+    status("Loading your messages...");
+    const loaded = [];
+    const pageSize = 100;
+    let offset = 0;
+    try {
+      while (true) {
+        const { data: rows, error: readError } = await supabase
+          .from("personal_messages")
+          .select("message,sender_name")
+          .eq("approved", true)
+          .eq("archived", false)
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + pageSize - 1);
+        if (version !== generation) return;
+        if (readError || !Array.isArray(rows)) throw new Error("Message retrieval failed");
+        loaded.push(...rows.map(row => ({ text: row.message, sender: row.sender_name })));
+        if (rows.length < pageSize) break;
+        offset += pageSize;
+      }
+    } catch {
+      if (version !== generation) return;
+      messages = [];
+      showNotice("Unable to load messages", "Please check your connection and try again.");
+      return;
+    }
+    if (version !== generation) return;
+    messages = loaded;
     status("");
+    if (!messages.length) {
+      showNotice("A little quiet for now", "There are no approved messages available yet. Please come back another time.");
+      return;
+    }
     beginMessages();
   }
+  function showNotice(title, text) {
+    hideScreens();
+    el("noticeTitle").textContent = title;
+    el("noticeText").textContent = text;
+    el("messageNotice").classList.remove("hidden");
+  }
+  el("noticeBack").addEventListener("click", () => {
+    hideScreens(); el("intro").classList.remove("hidden");
+  });
   window.requestBegin = async () => {
     if (busy || playing) return;
+    messages = [];
+    window.recipientVerified = false;
     loginScreen(); setBusy(true); status("Checking access...");
     try { await verifyAndBegin(); } catch { status("Unable to connect. Please try again."); }
     finally { setBusy(false); }
@@ -620,14 +649,16 @@
     el("recipientSignOut").disabled = true;
     window.recipientVerified = false;
     generation++;
+    messages = [];
     // Clear the preview immediately, then reload to cancel all animation timers.
     el("messageArea").replaceChildren(); hideScreens();
     try { const { error } = await supabase.auth.signOut({ scope: "local" }); if (error) throw error; location.reload(); }
-    catch { loginScreen(); status("Sign out failed. Please retry or close this browser session."); el("recipientSignOut").disabled = false; }
+    catch { loginScreen(); setBusy(true); status("Sign out failed. Please retry sign out or close this browser session."); el("recipientSignOut").disabled = false; }
   });
   supabase.auth.onAuthStateChange((event) => {
     if (event === "SIGNED_OUT") {
       generation++;
+      messages = [];
       if (window.recipientVerified) { window.recipientVerified = false; location.reload(); }
     }
   });
