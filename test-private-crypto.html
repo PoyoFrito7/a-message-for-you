@@ -1,0 +1,288 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Private Encryption Tests</title>
+  <style>
+    body {
+      background: #000;
+      color: white;
+      font-family: Georgia, serif;
+      padding: 30px;
+      line-height: 1.8;
+    }
+
+    button {
+      background: transparent;
+      color: white;
+      border: 1px solid #a9c7df;
+      padding: 12px 24px;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+    }
+
+    .pass { color: #83d9a5; }
+    .fail { color: #ff9090; }
+    #summary { font-size: 1.3rem; }
+  </style>
+</head>
+<body>
+
+  <h1>Private Encryption Tests</h1>
+  <p>Temporary testing page. No database connection.</p>
+
+  <button id="run">RUN TESTS</button>
+
+  <p id="summary"></p>
+  <div id="results"></div>
+
+  <script type="module">
+    import {
+      createPrivateSpace,
+      unlockPrivateSpace,
+      encryptPrivateMessage,
+      decryptPrivateMessage
+    } from "./private-crypto.js";
+
+    const button = document.getElementById("run");
+    const results = document.getElementById("results");
+    const summary = document.getElementById("summary");
+
+    let passed = 0;
+    let failed = 0;
+
+    async function test(name, action) {
+      let success = false;
+
+      try {
+        success = await action() === true;
+      } catch {
+        success = false;
+      }
+
+      const row = document.createElement("p");
+      row.className = success ? "pass" : "fail";
+      row.textContent = (success ? "PASS — " : "FAIL — ") + name;
+      results.appendChild(row);
+
+      if (success) passed++;
+      else failed++;
+    }
+
+    async function rejects(action) {
+      try {
+        await action();
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      results.replaceChildren();
+      passed = 0;
+      failed = 0;
+      summary.textContent = "Running tests...";
+
+      const userId = "11111111-1111-4111-8111-111111111111";
+      const otherId = "22222222-2222-4222-8222-222222222222";
+      const passphrase = "fictional-test-passphrase-only";
+      const message = "Even the smallest stars can light up the darkness.";
+
+      try {
+        const start = performance.now();
+
+        const space = await createPrivateSpace(passphrase, userId);
+
+        const elapsed = performance.now() - start;
+
+        const settings = {
+          ...space.settings,
+          kdf_iterations: 600000,
+          encryption_version: 1
+        };
+
+        const encrypted = await encryptPrivateMessage(
+          space.key, message, userId
+        );
+
+        await test("Correct salt length", () =>
+          atob(settings.salt).length === 16
+        );
+
+        await test("Correct verifier IV length", () =>
+          atob(settings.verifier_iv).length === 12
+        );
+
+        await test("Encryption key is non-extractable", () =>
+          space.key.extractable === false
+        );
+
+        await test("AES-256-GCM key configuration", () =>
+          space.key.algorithm.name === "AES-GCM" &&
+          space.key.algorithm.length === 256
+        );
+
+        await test("Plaintext absent from encrypted payload", () =>
+          !encrypted.includes(message)
+        );
+
+        await test("Message encrypts and decrypts correctly", async () =>
+          await decryptPrivateMessage(
+            space.key, encrypted, userId
+          ) === message
+        );
+
+        await test("Correct passphrase unlocks saved messages", async () => {
+          const key = await unlockPrivateSpace(
+            passphrase, settings, userId
+          );
+
+          return await decryptPrivateMessage(
+            key, encrypted, userId
+          ) === message;
+        });
+
+        await test("Incorrect passphrase rejected", () =>
+          rejects(() => unlockPrivateSpace(
+            "incorrect-passphrase", settings, userId
+          ))
+        );
+
+        await test("Different account cannot decrypt message", () =>
+          rejects(() => decryptPrivateMessage(
+            space.key, encrypted, otherId
+          ))
+        );
+
+        await test("Modified ciphertext rejected", () => {
+          const payload = JSON.parse(encrypted);
+          const bytes = Uint8Array.from(
+            atob(payload.ciphertext),
+            c => c.charCodeAt(0)
+          );
+
+          bytes[0] ^= 1;
+
+          payload.ciphertext = btoa(
+            String.fromCharCode(...bytes)
+          );
+
+          return rejects(() => decryptPrivateMessage(
+            space.key, JSON.stringify(payload), userId
+          ));
+        });
+
+        await test("Repeated encryption uses different IVs", async () => {
+          const second = await encryptPrivateMessage(
+            space.key, message, userId
+          );
+
+          return JSON.parse(encrypted).iv !==
+                 JSON.parse(second).iv;
+        });
+
+        await test("Separate spaces use different salts", async () => {
+          const second = await createPrivateSpace(
+            passphrase, userId
+          );
+
+          return second.settings.salt !== settings.salt;
+        });
+
+        await test("Unicode and emojis preserved", async () => {
+          const original = "星空 ✨ Bonjour! ♡";
+
+          const ciphertext = await encryptPrivateMessage(
+            space.key, original, userId
+          );
+
+          return await decryptPrivateMessage(
+            space.key, ciphertext, userId
+          ) === original;
+        });
+
+        await test("100-character message accepted", async () => {
+          const original = "A".repeat(100);
+
+          const ciphertext = await encryptPrivateMessage(
+            space.key, original, userId
+          );
+
+          return await decryptPrivateMessage(
+            space.key, ciphertext, userId
+          ) === original;
+        });
+
+        await test("101-character message rejected", () =>
+          rejects(() => encryptPrivateMessage(
+            space.key, "A".repeat(101), userId
+          ))
+        );
+
+        await test("Empty message rejected", () =>
+          rejects(() => encryptPrivateMessage(
+            space.key, "", userId
+          ))
+        );
+
+        await test("Whitespace-only message rejected", () =>
+          rejects(() => encryptPrivateMessage(
+            space.key, "   ", userId
+          ))
+        );
+
+        await test("Unsupported encryption version rejected", () =>
+          rejects(() => unlockPrivateSpace(
+            passphrase,
+            { ...settings, encryption_version: 2 },
+            userId
+          ))
+        );
+
+        await test("Incorrect iteration count rejected", () =>
+          rejects(() => unlockPrivateSpace(
+            passphrase,
+            { ...settings, kdf_iterations: 1000 },
+            userId
+          ))
+        );
+
+        await test("Malformed salt rejected", () =>
+          rejects(() => unlockPrivateSpace(
+            passphrase,
+            { ...settings, salt: "invalid!" },
+            userId
+          ))
+        );
+
+        summary.textContent =
+          `${passed}/20 tests passed. ${failed} failed.`;
+
+        summary.className = failed === 0 && passed === 20
+          ? "pass" : "fail";
+
+        const timing = document.createElement("p");
+
+        timing.textContent =
+          `Initial key setup time: ${Math.round(elapsed)} ms`;
+
+        results.appendChild(timing);
+
+      } catch {
+        summary.textContent = "Test initialization failed.";
+        summary.className = "fail";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
