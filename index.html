@@ -581,7 +581,8 @@
     const user = playbackUser;
     setBusy(true);
     pendingCompletion = true;
-    showNotice("Saving your progress", "Just a moment, please.");
+    // Keep the star field visible while saving completion.
+    hideScreens();
     try {
       if (!alreadyCompleted) {
         const { data, error: authError } = await supabase.auth.getUser();
