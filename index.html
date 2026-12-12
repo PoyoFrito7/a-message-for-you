@@ -252,6 +252,14 @@
     .messageNotice p { color: #b8c9d8; max-width: 550px; line-height: 1.8; }
     .floating-message { overflow-wrap: anywhere; }
     #recipientSignOut { position: fixed; right: 16px; top: 12px; margin: 0; z-index: 5; font-size: .75rem; padding: 8px 12px; }
+
+    /* Writing selection */
+    .writing { justify-content: safe center; padding-top: 64px; }
+    .writing-choices { display: grid; gap: 16px; width: min(100%, 540px); }
+    .writing-choice { margin: 0; padding: 20px; letter-spacing: 0; width: 100%; }
+    .writing-choice strong { display: block; font-size: 1.2rem; font-weight: normal; }
+    .writing-choice span { display: block; color: #b8c9d8; font-size: .9rem; line-height: 1.6; margin-top: 8px; }
+    .writing button:focus-visible { outline: 2px solid #a9c7df; outline-offset: 4px; }
   </style>
 </head>
 
@@ -319,31 +327,29 @@
 
   </div>
 
-  <!-- Temporary writing screen -->
-
+  <!-- Writing selection and temporary path previews -->
   <div class="screen writing hidden" id="writing">
-
-    <h2>One difference can change anything</h2>
-
-    <textarea
-      id="practiceMessage"
-      aria-label="Practice message"
-      placeholder="What's something you would tell your old, current, future self?"
-    ></textarea>
-
-    <p>
-      Someone, somewhere might just need to hear that.
-      Share it here.
-    </p>
-
-    <button onclick="backToEnding()">
-      BACK
-    </button>
-
-    <div class="preview-note">
-      Preview only. Messages are not saved yet.
+    <h2>One difference can change anything.</h2>
+    <p>What would you like to leave behind?</p>
+    <div class="writing-choices">
+      <button type="button" class="writing-choice" onclick="openWritingPath('private')">
+        <strong>A message to yourself</strong>
+        <span>Something to return to whenever you need it.</span>
+      </button>
+      <button type="button" class="writing-choice" onclick="openWritingPath('world')">
+        <strong>A message to the world</strong>
+        <span>A little kindness for someone, somewhere.</span>
+      </button>
     </div>
-
+    <p>There is no rush. You can always return.</p>
+    <button type="button" onclick="backToEnding()">BACK</button>
+  </div>
+  <div class="screen writing hidden" id="writingPath">
+    <h2 id="writingPathTitle"></h2>
+    <p id="writingPathPrompt"></p>
+    <p class="preview-note" id="writingPathNote"></p>
+    <p>Writing and saving will be available in a future update.</p>
+    <button type="button" onclick="openWriting()">BACK</button>
   </div>
 
   <script>
@@ -423,6 +429,7 @@
     /* Show or hide screens */
 
     function hideScreens() {
+      document.getElementById("writingPath").classList.add("hidden");
       document.getElementById("messageNotice").classList.add("hidden");
       document.getElementById("recipientLogin").classList.add("hidden");
 
@@ -543,6 +550,16 @@
 
       document.getElementById("writing")
         .classList.remove("hidden");
+    }
+
+    function openWritingPath(kind) {
+      if (!window.recipientVerified || !["private", "world"].includes(kind)) return;
+      const personal = kind === "private";
+      document.getElementById("writingPathTitle").textContent = personal ? "A message to yourself" : "A message to the world";
+      document.getElementById("writingPathPrompt").textContent = personal ? "What's something you would tell your old, current, future self?" : "Someone, somewhere might just need to hear that. Share it here.";
+      document.getElementById("writingPathNote").textContent = personal ? "100 characters · Personal message" : "70 characters · Community message";
+      hideScreens();
+      document.getElementById("writingPath").classList.remove("hidden");
     }
 
     /* Return to the closing screen */
